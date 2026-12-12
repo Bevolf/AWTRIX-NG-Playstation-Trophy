@@ -41,8 +41,3 @@ Im Abschnitt **Progressbar** aktivieren und einen Sensor mit Werten von 0 bis 10
 - **Keine App:** Trace der Automation prüfen und kontrollieren, ob die Uhr den Sensor „MQTT prefix“ liefert.
 - **Keine Trophäen:** „One large line“ zeigt nur die obere Zeile.
 - **Zeile scrollt:** Icon Width verkleinern.
-
-## Credits
-
-Basiert auf „AWTRIX NG TC002 Create Sensor App“ von Smart Home Junkie.
-Erweiterungen (Trophäen, Progressbar): Benjen Zareth.
