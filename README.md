@@ -8,6 +8,14 @@ Platin | Gold | Silber | Bronze
 
 [![Blueprint importieren](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FBevolf%2FAWTRIX-NG-Playstation-Trophy%2Fblob%2Fmain%2Fplaystation_trophy.yaml)
 
+![Vorschau](preview.png)
+
+## Anzeige auf der Uhr
+
+![Mit Progressbar](awtrix-vorschau1.png)
+
+![Mit Progressbar](awtrix-vorchau2.gif)
+
 ## Funktionen
 
 - Alle vier Trophäen-Stufen in der unteren Zeile, Aktualisierung bei jeder Änderung
