@@ -14,7 +14,7 @@ Platin | Gold | Silber | Bronze
 
 ![Mit Progressbar](awtrix-vorschau1.png)
 
-![Mit Progressbar](awtrix-vorchau2.gif)
+![Mit Progressbar](awtrix-vorschau2.gif)
 
 ## Funktionen
 
