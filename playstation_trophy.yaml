@@ -1,0 +1,1222 @@
+##########
+# Playstation Trophy - AWTRIX NG TC002
+#
+# (c) copyright 2026 by Benjen Zareth. You may not copy, reproduce, distribute, transmit, modify, create derivative works,
+# or in any other way exploit any part of copyrighted material without the prior written permission from Benjen Zareth
+##########
+#
+# HOW THIS WORKS
+# The app is drawn with an AWTRIX NG layout on the full 52 x 16 TC002 display:
+#
+#   +----------------+-+-----------------------------------+
+#   |                | |  Top line      box [17, 0, 35, 8] |
+#   |  Icon 16 x 16  | +-----------------------------------+
+#   |  [0, 0, 16, 16]| |  Bottom line   box [17, 8, 35, 8] |
+#   +----------------+-+-----------------------------------+
+#
+# Icon Width / Icon Height change the icon box (centered vertically); the lines
+# then start 1 pixel right of it. Without an icon, both lines use the full width.
+#
+# Each line shows, in this order of priority:
+#   1. the Text you entered for that line (plain text or a template)
+#   2. the state of the Sensor you selected for that line (with its unit)
+# A line that ends up empty is left out of the layout.
+#
+# Layout boxes always count the full 52 x 16 pixels, not the 26 x 8 grid of a
+# normal pushed app.
+#
+# DISPLAY MODE
+# "Two lines" uses the layout above. "One large line" shows only the icon and
+# the top line. When the Bottom Line Sensor and Text are both empty, the bottom
+# line is ignored and the app is always shown as one large line.
+# One large line follows the clock's Display > Text > "Enlarge apps" setting,
+# read from the retained <prefix>/state/settings message before each publish:
+#   on (or not readable within 2 s): a normal pushed app, drawn at double size
+#   off: a layout with the icon and one full-height top line
+##########
+
+blueprint:
+  name: Playstation Trophy
+  description: >-
+    Shows your PlayStation trophies (Platinum, Gold, Silver, Bronze) with an icon
+    on Ulanzi TC002 displays running AWTRIX NG while a toggle helper is on.
+  domain: automation
+  author: Benjen Zareth
+  homeassistant:
+    min_version: 2025.2.0
+  input:
+    awtrix_displays:
+      name: AWTRIX Displays
+      description: >-
+        Select the target Ulanzi TC002 displays running AWTRIX NG. Needs HA discovery enabled on each
+        device - the blueprint reads its MQTT prefix from the "MQTT prefix" sensor.
+      selector:
+        device:
+          filter:
+            - integration: mqtt
+              manufacturer: Blueforcer
+          multiple: true
+      default: []
+    extra_prefixes:
+      name: Extra MQTT prefixes
+      description: >-
+        Optional. MQTT topic prefixes of displays that are not in Home Assistant -
+        the mqttPrefix from their MQTT settings, or the 12-character device uid when
+        that field is empty. Commands go to <prefix>/cmd/apps/pushed/<app name>.
+      selector:
+        text:
+          multiple: true
+      default: []
+    app_name_input:
+      name: App Name
+      description: >-
+        Required. The name of this app on the clock, as shown on the Apps tab of
+        the AWTRIX web interface. Use a unique name for every automation made from
+        this blueprint. Letters, digits, - and _ only, up to 32 characters; any
+        other character (such as a space) is replaced by _.
+      selector:
+        text:
+    toggle_helper:
+      name: Toggle Helper
+      description: Select the Toggle Helper that will toggle the App on or off.
+      selector:
+        entity:
+          filter:
+            - domain: input_boolean
+    my_icon:
+      name: Icon
+      description: >-
+        Enter the Icon Name or ID of an icon on the clock, or the web address of a
+        PNG or JPEG picture. It gets a 16 x 16 pixel box, unless you enter an Icon
+        Width and Icon Height below. A picture from a web address is enlarged to
+        fill the box; an icon stored on the clock keeps its own size and is
+        centered in the box. Leave empty for no icon - both lines then use the
+        full width.
+      selector:
+        text:
+      default: ""
+    icon_mode:
+      name: Push Icon
+      description: >-
+        Icon behavior while the text scrolls. AWTRIX NG supports this only for a
+        normal (non-layout) app, so it applies to "One large line" on a clock with
+        "Enlarge apps" on. In layouts (two lines, or one line with "Enlarge apps"
+        off) every icon has its own fixed box and does not move.
+      selector:
+        select:
+          options:
+            - label: "Icon doesn't move"
+              value: "fixed"
+            - label: "Icon moves with text and will not appear again"
+              value: "pushOnce"
+            - label: "Icon moves with text but appears again when the text starts"
+              value: "push"
+          mode: dropdown
+      default: "push"
+    enlarged_icon:
+      name: Enlarged Icon (Optional)
+      description: >-
+        An 8 x 8 icon used instead of the main Icon when the app is shown at double
+        size (one large line on a clock with "Enlarge apps" on); the clock then
+        shows it as 16 x 16. Needed when the main Icon is a 16 x 16 icon: AWTRIX NG
+        does not enlarge an app whose icon is taller than 8 pixels, so the text
+        would stay small. Leave empty to use the main Icon.
+      selector:
+        text:
+      default: ""
+    icon_width:
+      name: Icon Width (Optional)
+      description: >-
+        Width in pixels of the space reserved for the icon (1 - 50). Leave empty
+        for the default 16 x 16 space. The text lines start 1 pixel to the right
+        of the icon.
+      selector:
+        text:
+          type: number
+      default: ""
+    icon_height:
+      name: Icon Height (Optional)
+      description: >-
+        Height in pixels of the space reserved for the icon (1 - 16). Leave empty
+        for the default 16 x 16 space. A lower icon is centered vertically.
+      selector:
+        text:
+          type: number
+      default: ""
+
+    top_line_section:
+      name: Top line
+      icon: mdi:format-align-top
+      collapsed: false
+      input:
+        top_sensor:
+          name: Top Line Sensor
+          description: >-
+            Optional. The sensor whose state (with unit) is shown on the top line.
+            The app updates whenever this entity changes.
+          selector:
+            entity:
+              filter:
+                - domain:
+                    - sensor
+                    - binary_sensor
+                    - media_player
+                    - input_text
+                    - input_number
+                    - input_select
+          default: []
+        top_text:
+          name: Top Line Text
+          description: >-
+            Optional. A fixed text or a Home Assistant template for the top line,
+            for example {{ states('sensor.outside_temperature') | round(1) }} °C.
+            Has priority over the Top Line Sensor.
+          selector:
+            text:
+          default: ""
+        top_icon:
+          name: Top Line Icon (Optional)
+          description: >-
+            Name or ID of an 8 x 8 icon on the clock, or the web address of a PNG or
+            JPEG picture, shown at the left of the top line, before the text. The
+            top line text then starts 1 pixel to the right of this icon. Leave
+            empty for no icon.
+          selector:
+            text:
+          default: ""
+        top_font:
+          name: Top Line Font
+          description: The font of the top line. Every font fits in the 8 pixel high line.
+          selector:
+            select:
+              options:
+                - label: "Small (default)"
+                  value: "small"
+                - label: "Large"
+                  value: "large"
+                - label: "Matrix Light 6"
+                  value: "matrix-light6"
+                - label: "Matrix Light 6x"
+                  value: "matrix-light6x"
+                - label: "Matrix Light 8"
+                  value: "matrix-light8"
+                - label: "Matrix Light 8x"
+                  value: "matrix-light8x"
+                - label: "Matrix Light 8x6"
+                  value: "matrix-light8x6"
+                - label: "Matrix Chunky 6"
+                  value: "matrix-chunky6"
+                - label: "Matrix Chunky 6x"
+                  value: "matrix-chunky6x"
+                - label: "Matrix Chunky 8"
+                  value: "matrix-chunky8"
+                - label: "Matrix Chunky 8x"
+                  value: "matrix-chunky8x"
+                - label: "Matrix Chunky 8x6"
+                  value: "matrix-chunky8x6"
+              mode: dropdown
+          default: "small"
+        top_color:
+          name: Top Line Color
+          description: The text color of the top line.
+          selector:
+            color_rgb:
+          default: [255, 255, 255]
+        top_bg_color:
+          name: Top Line Background Color
+          description: >-
+            Black (the default) means no line background: the general Background
+            Color, Background Gradient or Effect shows behind the top line. Pick any
+            other color to give the top line its own background, from directly after
+            the main icon to the right edge of the display. It overrides the general
+            background there. In one large line it fills the whole app.
+          selector:
+            color_rgb:
+          default: [0, 0, 0]
+        top_rainbow:
+          name: Top Line Rainbow Colors
+          description: Show the top line in Rainbow colors. Overrides the colors above and below.
+          selector:
+            boolean:
+          default: false
+        top_threshold_value:
+          name: Top Line - Threshold Value (Optional)
+          description: >-
+            Enter a number to color the top line by its value: the Low-value color
+            below this number, the High-value color at or above it. Leave empty to
+            use the Top Line Color instead.
+          selector:
+            text:
+          default: ""
+        top_low_color:
+          name: Top Line - Low-value color
+          description: Color used when the value is lower than the threshold value.
+          selector:
+            color_rgb:
+          default: [255, 255, 255]
+        top_high_color:
+          name: Top Line - High-value color
+          description: Color used when the value is equal to or higher than the threshold value.
+          selector:
+            color_rgb:
+          default: [255, 255, 255]
+
+    bottom_line_section:
+      name: Bottom line
+      icon: mdi:format-align-bottom
+      collapsed: false
+      input:
+        trophy_platin:
+          name: Trophäen Platin
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+          default: sensor.bevolf_cyberwolf_platin_trophaen
+        trophy_gold:
+          name: Trophäen Gold
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+          default: sensor.bevolf_cyberwolf_gold_trophaen
+        trophy_silber:
+          name: Trophäen Silber
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+          default: sensor.bevolf_cyberwolf_silber_trophaen
+        trophy_bronze:
+          name: Trophäen Bronze
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+          default: sensor.bevolf_cyberwolf_bronze_trophaen
+        bottom_sensor:
+          name: Bottom Line Sensor
+          description: >-
+            Optional. The sensor whose state (with unit) is shown on the bottom line.
+            The app updates whenever this entity changes.
+          selector:
+            entity:
+              filter:
+                - domain:
+                    - sensor
+                    - binary_sensor
+                    - media_player
+                    - input_text
+                    - input_number
+                    - input_select
+          default: []
+        bottom_text:
+          name: Bottom Line Text
+          description: >-
+            Optional. A fixed text or a Home Assistant template for the bottom line,
+            for example {{ states('sensor.outside_humidity') }} %.
+            Has priority over the Bottom Line Sensor.
+          selector:
+            text:
+          default: ""
+        bottom_icon:
+          name: Bottom Line Icon (Optional)
+          description: >-
+            Name or ID of an 8 x 8 icon on the clock, or the web address of a PNG or
+            JPEG picture, shown at the left of the bottom line, before the text. The
+            bottom line text then starts 1 pixel to the right of this icon. Leave
+            empty for no icon.
+          selector:
+            text:
+          default: ""
+        bottom_font:
+          name: Bottom Line Font
+          description: The font of the bottom line. Every font fits in the 8 pixel high line.
+          selector:
+            select:
+              options:
+                - label: "Small (default)"
+                  value: "small"
+                - label: "Large"
+                  value: "large"
+                - label: "Matrix Light 6"
+                  value: "matrix-light6"
+                - label: "Matrix Light 6x"
+                  value: "matrix-light6x"
+                - label: "Matrix Light 8"
+                  value: "matrix-light8"
+                - label: "Matrix Light 8x"
+                  value: "matrix-light8x"
+                - label: "Matrix Light 8x6"
+                  value: "matrix-light8x6"
+                - label: "Matrix Chunky 6"
+                  value: "matrix-chunky6"
+                - label: "Matrix Chunky 6x"
+                  value: "matrix-chunky6x"
+                - label: "Matrix Chunky 8"
+                  value: "matrix-chunky8"
+                - label: "Matrix Chunky 8x"
+                  value: "matrix-chunky8x"
+                - label: "Matrix Chunky 8x6"
+                  value: "matrix-chunky8x6"
+              mode: dropdown
+          default: "small"
+        bottom_color:
+          name: Bottom Line Color
+          description: The text color of the bottom line.
+          selector:
+            color_rgb:
+          default: [255, 255, 255]
+        bottom_bg_color:
+          name: Bottom Line Background Color
+          description: >-
+            Black (the default) means no line background: the general Background
+            Color, Background Gradient or Effect shows behind the bottom line. Pick any
+            other color to give the bottom line its own background, from directly after
+            the main icon to the right edge of the display. It overrides the general
+            background there. Not used in one large line.
+          selector:
+            color_rgb:
+          default: [0, 0, 0]
+        bottom_rainbow:
+          name: Bottom Line Rainbow Colors
+          description: Show the bottom line in Rainbow colors. Overrides the colors above and below.
+          selector:
+            boolean:
+          default: false
+        bottom_threshold_value:
+          name: Bottom Line - Threshold Value (Optional)
+          description: >-
+            Enter a number to color the bottom line by its value: the Low-value color
+            below this number, the High-value color at or above it. Leave empty to
+            use the Bottom Line Color instead.
+          selector:
+            text:
+          default: ""
+        bottom_low_color:
+          name: Bottom Line - Low-value color
+          description: Color used when the value is lower than the threshold value.
+          selector:
+            color_rgb:
+          default: [255, 255, 255]
+        bottom_high_color:
+          name: Bottom Line - High-value color
+          description: Color used when the value is equal to or higher than the threshold value.
+          selector:
+            color_rgb:
+          default: [255, 255, 255]
+
+    progress_section:
+      name: Progressbar
+      icon: mdi:progress-helper
+      collapsed: true
+      input:
+        progress_enabled:
+          name: Progressbar aktivieren
+          selector:
+            boolean:
+          default: false
+        progress_sensor:
+          name: Progressbar Sensor
+          description: Sensor mit einem Wert von 0 bis 100 %.
+          selector:
+            entity:
+              filter:
+                - domain:
+                    - sensor
+                    - input_number
+                    - number
+          default: []
+        progress_height:
+          name: Höhe in Pixeln
+          selector:
+            number:
+              min: 1
+              max: 2
+              mode: slider
+          default: 1
+        progress_color:
+          name: Farbe
+          selector:
+            color_rgb:
+          default: [0, 255, 0]
+        progress_track_color:
+          name: Farbe des leeren Bereichs
+          description: Wirkt nicht bei vergrößerter Ein-Zeilen-Anzeige.
+          selector:
+            color_rgb:
+          default: [40, 40, 40]
+
+    layout_section:
+      name: Layout options
+      icon: mdi:view-dashboard-outline
+      collapsed: true
+      input:
+        display_mode:
+          name: Display Mode
+          description: >-
+            "Two lines" shows the icon with the top and bottom line. "One large line"
+            shows the icon and the top line only. When the Bottom Line Sensor and
+            Text are both empty, the bottom line is ignored and the app is always
+            shown as one large line. One large line follows the clock's
+            Display > Text > "Enlarge apps" setting, read from the clock each time
+            the app is sent. On: the icon and text are shown at double size (an
+            8 x 8 icon becomes 16 x 16; Icon Width and Height are not used, and the
+            Top Line Icon is only used when no main Icon is set). Off: the icon and
+            the top line (with its Top Line Icon) keep their normal size and use
+            the full height of the display.
+          selector:
+            select:
+              options:
+                - label: "Two lines"
+                  value: "two"
+                - label: "One large line"
+                  value: "one"
+              mode: dropdown
+          default: "two"
+        text_align:
+          name: Text Alignment
+          description: >-
+            Horizontal position of both lines while the text stands still. Ignored
+            while a text scrolls.
+          selector:
+            select:
+              options:
+                - label: "Left"
+                  value: "start"
+                - label: "Center"
+                  value: "center"
+                - label: "Right"
+                  value: "end"
+              mode: dropdown
+          default: "start"
+        text_case:
+          name: Text Case
+          description: Select how you would like your text to display.
+          selector:
+            select:
+              options:
+                - label: "Use global setting"
+                  value: "inherit"
+                - label: "Force Uppercase"
+                  value: "upper"
+                - label: "Show as you entered it"
+                  value: "asTyped"
+              mode: dropdown
+          default: "inherit"
+        background_color:
+          name: Background Color
+          description: >-
+            Select the Background color. Ignored when the Background Gradient is on
+            or an Effect is selected.
+          selector:
+            color_rgb:
+          default: [0, 0, 0]
+        use_gradient:
+          name: Background Gradient
+          description: >-
+            Fill the background with a vertical gradient, from Gradient Top Color at
+            the top row to Gradient Bottom Color at the bottom row. Ignored when an
+            Effect is selected.
+          selector:
+            boolean:
+          default: false
+        gradient_top:
+          name: Gradient Top Color
+          description: Color of the top row of the background gradient.
+          selector:
+            color_rgb:
+          default: [0, 0, 80]
+        gradient_bottom:
+          name: Gradient Bottom Color
+          description: Color of the bottom row of the background gradient.
+          selector:
+            color_rgb:
+          default: [0, 0, 0]
+        effect:
+          name: Effect
+          description: Select a background effect (optional). Replaces the Background Color.
+          selector:
+            select:
+              options:
+                - label: "None"
+                  value: ""
+                - label: "BrickBreaker"
+                  value: "BrickBreaker"
+                - label: "Checkerboard"
+                  value: "Checkerboard"
+                - label: "ColorWaves"
+                  value: "ColorWaves"
+                - label: "Fade"
+                  value: "Fade"
+                - label: "Fireworks"
+                  value: "Fireworks"
+                - label: "LookingEyes"
+                  value: "LookingEyes"
+                - label: "Matrix"
+                  value: "Matrix"
+                - label: "MovingLine"
+                  value: "MovingLine"
+                - label: "PingPong"
+                  value: "PingPong"
+                - label: "Pacifica"
+                  value: "Pacifica"
+                - label: "Plasma"
+                  value: "Plasma"
+                - label: "PlasmaCloud"
+                  value: "PlasmaCloud"
+                - label: "Radar"
+                  value: "Radar"
+                - label: "Ripple"
+                  value: "Ripple"
+                - label: "Snake"
+                  value: "Snake"
+                - label: "SwirlIn"
+                  value: "SwirlIn"
+                - label: "SwirlOut"
+                  value: "SwirlOut"
+                - label: "TheaterChase"
+                  value: "TheaterChase"
+                - label: "TwinklingStars"
+                  value: "TwinklingStars"
+              mode: dropdown
+          default: ""
+
+    advanced_section:
+      name: Advanced options
+      icon: mdi:cog
+      collapsed: true
+      input:
+        repeat:
+          name: Repeat
+          description: >-
+            How many times a scrolling line runs through its box before the app ends.
+            0 turns it off and the duration is used instead.
+          default: "0"
+        duration:
+          name: Duration (in seconds)
+          description: Sets how long the app should be displayed. 0 is global app time.
+          default: "0"
+        lifetime:
+          name: Lifetime (in seconds)
+          description: >-
+            How long the app stays alive before it is removed from the app cycle
+            automatically. 0 is infinite lifetime.
+          default: "0"
+        lifetime_expiry:
+          name: On lifetime expiry
+          description: >-
+            What happens when the lifetime runs out. "Remove" drops the app from the
+            rotation, "Mark" keeps it and draws a dark red frame around it.
+          selector:
+            select:
+              options:
+                - label: "Remove the app"
+                  value: "remove"
+                - label: "Mark the app as stale"
+                  value: "mark"
+              mode: dropdown
+          default: "remove"
+        switch_to_app:
+          name: Switch to app on value change
+          description: >-
+            Should the clock switch to the app immediately when a sensor value
+            changes? BEWARE! Setting this to On for a sensor that changes very
+            frequently might flood your clock with MQTT messages.
+          selector:
+            boolean:
+          default: false
+        refresh_every_minute:
+          name: Refresh every minute
+          description: >-
+            Resend the app every minute while the toggle is on. Turn this on when a
+            line text uses a template that reads entities other than the selected sensors,
+            because those changes do not trigger an update by themselves.
+          selector:
+            boolean:
+          default: false
+        scroll:
+          name: Scroll the text?
+          description: Lets a line that does not fit move through its box.
+          selector:
+            boolean:
+          default: true
+        scrollspeed:
+          name: Scroll Speed Percentage
+          description: Modifies the scrollspeed. You need to enter a percentage value.
+          selector:
+            number:
+              mode: slider
+              min: 0
+              max: 200
+          default: 100
+
+mode: queued
+max: 60
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id: !input toggle_helper
+    to: "on"
+    id: "On"
+  - trigger: state
+    entity_id: !input toggle_helper
+    to: "off"
+    id: "Off"
+  - trigger: state
+    entity_id: !input top_sensor
+    id: Changes
+  - trigger: state
+    entity_id: !input bottom_sensor
+    id: Changes
+  - trigger: state
+    entity_id:
+      - !input trophy_platin
+      - !input trophy_gold
+      - !input trophy_silber
+      - !input trophy_bronze
+    id: Changes
+  - trigger: state
+    entity_id: !input progress_sensor
+    id: Changes
+  - trigger: time_pattern
+    minutes: "/1"
+    id: Refresh
+
+variables:
+  device_ids: !input awtrix_displays
+  app_name_raw: !input app_name_input
+  extra_prefixes: !input extra_prefixes
+  my_icon: !input my_icon
+  icon_mode: !input icon_mode
+  enlarged_icon: !input enlarged_icon
+  icon_width_input: !input icon_width
+  icon_height_input: !input icon_height
+  top_sensor_input: !input top_sensor
+  top_text: !input top_text
+  top_icon: !input top_icon
+  top_font: !input top_font
+  top_color: !input top_color
+  top_bg_color: !input top_bg_color
+  # A line background is drawn as soon as its color is not black.
+  top_bg_enabled: >-
+    {{ (top_bg_color | map('int') | list) != [0, 0, 0] }}
+  top_rainbow: !input top_rainbow
+  top_threshold_input: !input top_threshold_value
+  # The threshold colors are used as soon as a numeric Threshold Value is
+  # entered. A decimal comma (19,5) is accepted as well.
+  top_threshold_value: >-
+    {{ top_threshold_input | string | trim | replace(',', '.') }}
+  top_use_threshold: >-
+    {{ top_threshold_value | string | is_number }}
+  top_low_color: !input top_low_color
+  top_high_color: !input top_high_color
+  bottom_sensor_input: !input bottom_sensor
+  bottom_text: !input bottom_text
+  bottom_icon: !input bottom_icon
+  bottom_font: !input bottom_font
+  bottom_color: !input bottom_color
+  bottom_bg_color: !input bottom_bg_color
+  # A line background is drawn as soon as its color is not black.
+  bottom_bg_enabled: >-
+    {{ (bottom_bg_color | map('int') | list) != [0, 0, 0] }}
+  bottom_rainbow: !input bottom_rainbow
+  bottom_threshold_input: !input bottom_threshold_value
+  # The threshold colors are used as soon as a numeric Threshold Value is
+  # entered. A decimal comma (19,5) is accepted as well.
+  bottom_threshold_value: >-
+    {{ bottom_threshold_input | string | trim | replace(',', '.') }}
+  bottom_use_threshold: >-
+    {{ bottom_threshold_value | string | is_number }}
+  bottom_low_color: !input bottom_low_color
+  bottom_high_color: !input bottom_high_color
+  display_mode: !input display_mode
+  text_align: !input text_align
+  text_case: !input text_case
+  background_color: !input background_color
+  use_gradient: !input use_gradient
+  gradient_top: !input gradient_top
+  gradient_bottom: !input gradient_bottom
+  effect: !input effect
+  my_repeat: !input repeat
+  my_duration: !input duration
+  my_lifetime: !input lifetime
+  lifetime_expiry: !input lifetime_expiry
+  switch_to_app: !input switch_to_app
+  refresh_every_minute: !input refresh_every_minute
+  scrolling: !input scroll
+  scroll_speed: !input scrollspeed
+  targets: >-
+    {% set ns = namespace(t=[]) %}
+    {% for device_id in device_ids %}
+      {% set found = device_entities(device_id) | select('search', 'mqtt_prefix') | list %}
+      {% if found %}
+        {% set ns.t = ns.t + [states(found[0])] %}
+      {% endif %}
+    {% endfor %}
+    {% set ns.t = ns.t + (extra_prefixes | list) %}
+    {{ ns.t | map('trim') | reject('in', ['', 'unknown', 'unavailable']) | unique | list }}
+  # The sensors are optional. An empty entity selector can arrive as [], "" or
+  # none, so normalise it to a plain entity id string ("" when nothing is set).
+  top_sensor: >-
+    {% set s = top_sensor_input %}
+    {{ s if s is string else (s | first if (s is sequence and s | count > 0) else '') }}
+  bottom_sensor: >-
+    {% set s = bottom_sensor_input %}
+    {{ s if s is string else (s | first if (s is sequence and s | count > 0) else '') }}
+  # The app name is entered by the user. AWTRIX NG app names must match
+  # [A-Za-z0-9_-]{1,32}, so anything else is replaced by "_" and it is cut to 32.
+  app_name: >-
+    {{ (app_name_raw | string | trim
+        | regex_replace('[^A-Za-z0-9_-]', '_'))[:32] }}
+  # NOTE: Home Assistant renders a template entered in the Text fields and then
+  # applies native-type parsing, so a template like
+  # "{{ states('sensor.x') | round(1) }}" comes back as a NUMBER, not a string.
+  # Compare with "| string | trim" instead of == "" so a numeric result is
+  # handled, and cast to a string again when the layout is built.
+  # Priority per line: Text (plain or a template) > Sensor.
+  top_source: >-
+    {%- if top_text | string | trim != '' -%}text
+    {%- elif top_sensor != '' -%}sensor
+    {%- else -%}none{%- endif -%}
+  top_value: >-
+    {%- if top_source == 'text' -%}{{ top_text }}
+    {%- elif top_source == 'sensor' -%}{{ states(top_sensor, rounded=True, with_unit=True) }}
+    {%- else -%}{%- endif -%}
+  top_number: >-
+    {%- if top_source == 'sensor' -%}{{ states(top_sensor) | float(0) }}
+    {%- else -%}{{ (top_value | string | select('in', '.-0123456789') | join) | float(0) }}{%- endif -%}
+  trophy_platin: !input trophy_platin
+  trophy_gold: !input trophy_gold
+  trophy_silber: !input trophy_silber
+  trophy_bronze: !input trophy_bronze
+  trophy_sensors: >-
+    {{ [trophy_platin, trophy_gold, trophy_silber, trophy_bronze] | select('string') | reject('eq', '') | list }}
+  trophy_text: >-
+    {% for e in trophy_sensors %}{{ states(e) | int(0) }}{% if not loop.last %} | {% endif %}{% endfor %}
+  bottom_source: >-
+    {%- if bottom_text | string | trim != '' -%}text
+    {%- elif trophy_sensors | count > 0 -%}trophy
+    {%- elif bottom_sensor != '' -%}sensor
+    {%- else -%}none{%- endif -%}
+  bottom_value: >-
+    {%- if bottom_source == 'text' -%}{{ bottom_text }}
+    {%- elif bottom_source == 'trophy' -%}{{ trophy_text }}
+    {%- elif bottom_source == 'sensor' -%}{{ states(bottom_sensor, rounded=True, with_unit=True) }}
+    {%- else -%}{%- endif -%}
+  bottom_number: >-
+    {%- if bottom_source == 'sensor' -%}{{ states(bottom_sensor) | float(0) }}
+    {%- else -%}{{ (bottom_value | string | select('in', '.-0123456789') | join) | float(0) }}{%- endif -%}
+  # The bottom line is ignored when its Sensor and Text are both empty,
+  # and in "One large line" mode. Without a bottom line, the app is shown as one
+  # large line.
+  one_line: >-
+    {{ display_mode == 'one' or bottom_source == 'none' }}
+  # An AWTRIX NG layout on the full 52 x 16 pixels: two lines, or - for one large
+  # line on a clock with "Enlarge apps" off - one line of full height. Rendered as
+  # a dict (Home Assistant parses it back natively) and sent with "| tojson".
+  progress_enabled: !input progress_enabled
+  progress_sensor_input: !input progress_sensor
+  progress_height: !input progress_height
+  progress_color: !input progress_color
+  progress_track_color: !input progress_track_color
+  progress_sensor: >-
+    {% set s = progress_sensor_input %}
+    {{ s if s is string else (s | first if (s is sequence and s | count > 0) else '') }}
+  # -1 = keine Progressbar
+  progress_value: >-
+    {% set s = states(progress_sensor) if progress_sensor != '' else '' %}
+    {% if progress_enabled and is_number(s) %}
+      {{ [0, [s | float, 100] | min] | max | round(0) | int }}
+    {% else %}
+      -1
+    {% endif %}
+  layout_payload: >-
+    {% set has_icon = my_icon | string | trim != '' %}
+    {# Icon box: 16 x 16 by default. A filled-in width or height replaces that
+       side; it is clamped so the box stays on the 52 x 16 display and leaves at
+       least 1 column for text. A lower icon is centered vertically. #}
+    {% set iw_raw = icon_width_input | string | trim %}
+    {% set ih_raw = icon_height_input | string | trim %}
+    {% set iw = iw_raw | int(0) %}
+    {% set ih = ih_raw | int(0) %}
+    {% set icon_w = [iw if iw > 0 else 16, 50] | min %}
+    {% set icon_h = [ih if ih > 0 else 16, 16] | min %}
+    {% set icon_y = ((16 - icon_h) / 2) | int %}
+    {% set text_x = (icon_w + 1) if has_icon else 0 %}
+    {% set text_w = 52 - text_x %}
+    {% set scroll = 'static' if not scrolling else {'speed': scroll_speed | int(100)} %}
+    {% set ns = namespace(regions=[]) %}
+    {% if has_icon %}
+      {% set ns.regions = ns.regions + [{
+           'id': 'icon',
+           'box': [0, icon_y, icon_w, icon_h],
+           'icon': my_icon | string | trim
+         }] %}
+    {% endif %}
+    {# Optional 8 x 8 icons at the left of the top and bottom line; that line's
+       text then starts 1 pixel to the right of its icon. #}
+    {% set has_top_icon = top_icon | string | trim not in ['', 'None'] and text_w >= 10 %}
+    {% if has_top_icon %}
+      {% set ns.regions = ns.regions + [{
+           'id': 'top_icon',
+           'box': [text_x, 4 if one_line else 0, 8, 8],
+           'icon': top_icon | string | trim,
+           'align': 'start',
+           'valign': 'center'
+         }] %}
+    {% endif %}
+    {% set top_shift = 9 if has_top_icon else 0 %}
+    {% set has_bottom_icon = bottom_icon | string | trim not in ['', 'None'] and text_w >= 10 and not one_line %}
+    {% if has_bottom_icon %}
+      {% set ns.regions = ns.regions + [{
+           'id': 'bottom_icon',
+           'box': [text_x, 8, 8, 8],
+           'icon': bottom_icon | string | trim,
+           'align': 'start',
+           'valign': 'center'
+         }] %}
+    {% endif %}
+    {% set bottom_shift = 9 if has_bottom_icon else 0 %}
+    {% set bar_h = progress_height | int(1) if progress_value | int(-1) >= 0 else 0 %}
+    {% set lines = [
+         {'id': 'top', 'y': 0, 'h': (16 - bar_h) if one_line else 8, 'skip': false, 'shift': top_shift, 'source': top_source, 'value': top_value,
+          'number': top_number | float(0), 'font': top_font, 'color': top_color,
+          'rainbow': top_rainbow, 'use_threshold': top_use_threshold,
+          'threshold': top_threshold_value | float(0),
+          'low': top_low_color, 'high': top_high_color},
+         {'id': 'bottom', 'y': 8, 'h': 8 - bar_h, 'skip': one_line, 'shift': bottom_shift, 'source': bottom_source, 'value': bottom_value,
+          'number': bottom_number | float(0), 'font': bottom_font, 'color': bottom_color,
+          'rainbow': bottom_rainbow, 'use_threshold': bottom_use_threshold,
+          'threshold': bottom_threshold_value | float(0),
+          'low': bottom_low_color, 'high': bottom_high_color}
+       ] %}
+    {% for l in lines %}
+      {# AWTRIX NG validates strictly and rejects the WHOLE payload when "text" is
+         a number instead of a string. Force a string, unless a template produced a
+         fragment array (a list), which AWTRIX NG accepts as-is. #}
+      {% set v = l.value %}
+      {% set is_list = v is sequence and v is not string and v is not mapping %}
+      {% set t = v if is_list else (v | string | trim) %}
+      {% if not l.skip and l.source != 'none' and (is_list or t != '') %}
+        {% if l.rainbow %}
+          {% set c = 'palette' %}
+        {% elif l.use_threshold %}
+          {% set c = l.low if l.number < l.threshold else l.high %}
+        {% else %}
+          {% set c = l.color %}
+        {% endif %}
+        {% set region = {
+             'id': l.id,
+             'box': [text_x + l.shift, l.y, text_w - l.shift, l.h],
+             'text': t,
+             'font': l.font,
+             'color': c,
+             'align': text_align,
+             'valign': 'center',
+             'textCase': text_case,
+             'scroll': scroll
+           } %}
+        {% if l.rainbow %}
+          {% set region = dict(region, palette='Rainbow') %}
+        {% endif %}
+        {% set ns.regions = ns.regions + [region] %}
+      {% endif %}
+    {% endfor %}
+    {# AWTRIX NG has no gradient background, so the gradient is drawn as the
+       FIRST region: one 52-pixel line per row, each row's color blended between
+       the top and bottom color. Regions are drawn in list order and text and
+       icon regions do not clear their box, so everything else lands on top. #}
+    {% set gradient_on = use_gradient and effect | string | trim == '' %}
+    {% if gradient_on %}
+      {% set g = namespace(cmds=[]) %}
+      {% for y in range(16) %}
+        {% set t = y / 15 %}
+        {% set row = namespace(rgb=[]) %}
+        {% for i in [0, 1, 2] %}
+          {% set row.rgb = row.rgb + [(gradient_top[i] + (gradient_bottom[i] - gradient_top[i]) * t) | round(0) | int] %}
+        {% endfor %}
+        {% set g.cmds = g.cmds + [['line', 0, y, 51, y, row.rgb]] %}
+      {% endfor %}
+      {% set ns.regions = [{'id': 'background', 'box': [0, 0, 52, 16], 'draw': g.cmds}] + ns.regions %}
+    {% endif %}
+    {# Line backgrounds: a filled box behind each line, from the right of the main
+       icon to the right edge. Drawn right after the general background (or the
+       gradient region), so they cover it and everything else lands on top. #}
+    {% set lb = namespace(r=[]) %}
+    {% set top_h = 16 if one_line else 8 %}
+    {# The line backgrounds start right after the main icon box, so the 1-pixel
+       gap between the icon and the text is filled too and the background lines
+       up with the gradient. Without an icon they start at the left edge. #}
+    {% set bg_x = icon_w if has_icon else 0 %}
+    {% set bg_w = 52 - bg_x %}
+    {% if top_bg_enabled %}
+      {% set lb.r = lb.r + [{'id': 'top_bg', 'box': [bg_x, 0, bg_w, top_h],
+                             'draw': [['rectFill', 0, 0, bg_w, top_h, top_bg_color]]}] %}
+    {% endif %}
+    {% if bottom_bg_enabled and not one_line %}
+      {% set lb.r = lb.r + [{'id': 'bottom_bg', 'box': [bg_x, 8, bg_w, 8],
+                             'draw': [['rectFill', 0, 0, bg_w, 8, bottom_bg_color]]}] %}
+    {% endif %}
+    {% if gradient_on %}
+      {% set ns.regions = ns.regions[:1] + lb.r + ns.regions[1:] %}
+    {% else %}
+      {% set ns.regions = lb.r + ns.regions %}
+    {% endif %}
+    {% if bar_h > 0 %}
+      {% set ns.regions = ns.regions + [{
+           'id': 'progress',
+           'box': [text_x + bottom_shift, 16 - bar_h, text_w - bottom_shift, bar_h],
+           'progress': progress_value | int,
+           'color': progress_color,
+           'trackColor': progress_track_color
+         }] %}
+    {% endif %}
+    {% set layout = {'version': 1, 'regions': ns.regions} %}
+    {% if effect | string | trim != '' %}
+      {% set layout = dict(layout, effect=effect) %}
+    {% elif gradient_on %}
+      {% set layout = dict(layout, backgroundColor=[0, 0, 0]) %}
+    {% else %}
+      {% set layout = dict(layout, backgroundColor=background_color) %}
+    {% endif %}
+    {{ {
+         'layout': layout,
+         'repeat': my_repeat | int(0),
+         'durationMs': (my_duration | int(0)) * 1000,
+         'lifetimeMs': (my_lifetime | int(0)) * 1000,
+         'lifetimeExpiry': lifetime_expiry
+       } }}
+  # One large line on a clock with "Enlarge apps" on: a normal pushed app (no
+  # layout), which the clock draws at double size, as on a 26 x 8 grid, so an
+  # 8 x 8 icon becomes 16 x 16 and the text is twice as large. Layouts can not
+  # enlarge fonts or icons, which is why this payload does not use one.
+  single_payload: >-
+    {% set v = top_value %}
+    {% set is_list = v is sequence and v is not string and v is not mapping %}
+    {% set t = v if is_list else (v | string | trim if top_source != 'none' else '') %}
+    {# AWTRIX NG only draws an app at double size when its icon is at most 8
+       pixels high, so an 8 x 8 Enlarged Icon wins over the (16 x 16) main icon. #}
+    {% set main_icon = enlarged_icon | string | trim %}
+    {% if main_icon in ['', 'None'] %}
+      {% set main_icon = my_icon | string | trim %}
+    {% endif %}
+    {% if main_icon in ['', 'None'] %}
+      {% set main_icon = top_icon | string | trim %}
+    {% endif %}
+    {% if top_rainbow %}
+      {% set c = 'palette' %}
+    {% elif top_use_threshold %}
+      {% set c = top_low_color if (top_number | float(0)) < (top_threshold_value | float(0)) else top_high_color %}
+    {% else %}
+      {% set c = top_color %}
+    {% endif %}
+    {% set p = {
+         'text': t,
+         'font': top_font,
+         'textColor': c,
+         'textAlign': text_align,
+         'textCase': text_case,
+         'scroll': 'static' if not scrolling else {'speed': scroll_speed | int(100)},
+         'repeat': my_repeat | int(0),
+         'durationMs': (my_duration | int(0)) * 1000,
+         'lifetimeMs': (my_lifetime | int(0)) * 1000,
+         'lifetimeExpiry': lifetime_expiry
+       } %}
+    {% if main_icon not in ['', 'None'] %}
+      {% set p = dict(p, icon=main_icon, iconMode=icon_mode) %}
+    {% endif %}
+    {% if top_rainbow %}
+      {% set p = dict(p, palette='Rainbow') %}
+    {% endif %}
+    {% if top_bg_enabled %}
+      {# The top line is the whole app here, so its background is the app's. #}
+      {% set p = dict(p, backgroundColor=top_bg_color) %}
+    {% elif effect | string | trim != '' %}
+      {% set p = dict(p, effect=effect) %}
+    {% elif use_gradient %}
+      {# Vertical gradient as draw commands on the 26 x 8 grid of an app at double
+         size: one line per row, drawn behind the text and the icon. #}
+      {% set g = namespace(cmds=[]) %}
+      {% for y in range(8) %}
+        {% set row = namespace(rgb=[]) %}
+        {% for i in [0, 1, 2] %}
+          {% set row.rgb = row.rgb + [(gradient_top[i] + (gradient_bottom[i] - gradient_top[i]) * y / 7) | round(0) | int] %}
+        {% endfor %}
+        {% set g.cmds = g.cmds + [['line', 0, y, 25, y, row.rgb]] %}
+      {% endfor %}
+      {% set p = dict(p, backgroundColor=[0, 0, 0], draw=g.cmds, textInFront=true) %}
+    {% else %}
+      {% set p = dict(p, backgroundColor=background_color) %}
+    {% endif %}
+    {% if progress_value | int(-1) >= 0 %}
+      {% set p = dict(p, progress=progress_value | int, progressColor=progress_color) %}
+    {% endif %}
+    {{ p }}
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: "On"
+        sequence:
+          - repeat:
+              for_each: "{{ targets }}"
+              sequence:
+                # One large line follows the clock's "Enlarge apps" setting
+                # (Display > Text). The clock publishes its settings retained on
+                # <prefix>/state/settings, so subscribing returns them at once.
+                # On (or unknown): enlarged pushed app. Off: a one-line layout.
+                - choose:
+                    - conditions:
+                        - condition: template
+                          value_template: "{{ one_line }}"
+                      sequence:
+                        - wait_for_trigger:
+                            - trigger: mqtt
+                              topic: "{{ repeat.item ~ '/state/settings' }}"
+                          timeout:
+                            seconds: 2
+                          continue_on_timeout: true
+                        - variables:
+                            enlarge_apps: >-
+                              {% set t = wait.trigger %}
+                              {% set j = t.payload_json if t is not none else none %}
+                              {{ j.enlargeApps if (j is mapping and 'enlargeApps' in j) else true }}
+                        - action: mqtt.publish
+                          data:
+                            qos: 0
+                            retain: false
+                            topic: "{{ repeat.item ~ '/cmd/apps/pushed/' ~ app_name }}"
+                            payload: >-
+                              {{ (single_payload if enlarge_apps | bool else layout_payload) | tojson }}
+                  default:
+                    - action: mqtt.publish
+                      data:
+                        qos: 0
+                        retain: false
+                        topic: "{{ repeat.item ~ '/cmd/apps/pushed/' ~ app_name }}"
+                        payload: "{{ layout_payload | tojson }}"
+                - action: mqtt.publish
+                  data:
+                    qos: 0
+                    retain: false
+                    topic: "{{ repeat.item ~ '/cmd/apps/switch' }}"
+                    payload: "{{ app_name }}"
+      - conditions:
+          - condition: trigger
+            id: "Off"
+        sequence:
+          - repeat:
+              for_each: "{{ targets }}"
+              sequence:
+                # An empty payload on cmd/apps/pushed/<name> deletes the app.
+                - action: mqtt.publish
+                  data:
+                    qos: 0
+                    retain: false
+                    topic: "{{ repeat.item ~ '/cmd/apps/pushed/' ~ app_name }}"
+                    payload: ""
+      - conditions:
+          - condition: trigger
+            id: Changes
+          - condition: state
+            entity_id: !input toggle_helper
+            state: "on"
+          - condition: template
+            value_template: >-
+              {{ trigger.to_state is not none
+                 and trigger.to_state.state not in ['unavailable', 'unknown'] }}
+        sequence:
+          - repeat:
+              for_each: "{{ targets }}"
+              sequence:
+                # One large line follows the clock's "Enlarge apps" setting
+                # (Display > Text). The clock publishes its settings retained on
+                # <prefix>/state/settings, so subscribing returns them at once.
+                # On (or unknown): enlarged pushed app. Off: a one-line layout.
+                - choose:
+                    - conditions:
+                        - condition: template
+                          value_template: "{{ one_line }}"
+                      sequence:
+                        - wait_for_trigger:
+                            - trigger: mqtt
+                              topic: "{{ repeat.item ~ '/state/settings' }}"
+                          timeout:
+                            seconds: 2
+                          continue_on_timeout: true
+                        - variables:
+                            enlarge_apps: >-
+                              {% set t = wait.trigger %}
+                              {% set j = t.payload_json if t is not none else none %}
+                              {{ j.enlargeApps if (j is mapping and 'enlargeApps' in j) else true }}
+                        - action: mqtt.publish
+                          data:
+                            qos: 0
+                            retain: false
+                            topic: "{{ repeat.item ~ '/cmd/apps/pushed/' ~ app_name }}"
+                            payload: >-
+                              {{ (single_payload if enlarge_apps | bool else layout_payload) | tojson }}
+                  default:
+                    - action: mqtt.publish
+                      data:
+                        qos: 0
+                        retain: false
+                        topic: "{{ repeat.item ~ '/cmd/apps/pushed/' ~ app_name }}"
+                        payload: "{{ layout_payload | tojson }}"
+                - condition: template
+                  value_template: "{{ switch_to_app == true }}"
+                - action: mqtt.publish
+                  data:
+                    qos: 0
+                    retain: false
+                    topic: "{{ repeat.item ~ '/cmd/apps/switch' }}"
+                    payload: "{{ app_name }}"
+      - conditions:
+          - condition: trigger
+            id: Refresh
+          - condition: template
+            value_template: "{{ refresh_every_minute == true }}"
+          - condition: state
+            entity_id: !input toggle_helper
+            state: "on"
+        sequence:
+          - repeat:
+              for_each: "{{ targets }}"
+              sequence:
+                # One large line follows the clock's "Enlarge apps" setting
+                # (Display > Text). The clock publishes its settings retained on
+                # <prefix>/state/settings, so subscribing returns them at once.
+                # On (or unknown): enlarged pushed app. Off: a one-line layout.
+                - choose:
+                    - conditions:
+                        - condition: template
+                          value_template: "{{ one_line }}"
+                      sequence:
+                        - wait_for_trigger:
+                            - trigger: mqtt
+                              topic: "{{ repeat.item ~ '/state/settings' }}"
+                          timeout:
+                            seconds: 2
+                          continue_on_timeout: true
+                        - variables:
+                            enlarge_apps: >-
+                              {% set t = wait.trigger %}
+                              {% set j = t.payload_json if t is not none else none %}
+                              {{ j.enlargeApps if (j is mapping and 'enlargeApps' in j) else true }}
+                        - action: mqtt.publish
+                          data:
+                            qos: 0
+                            retain: false
+                            topic: "{{ repeat.item ~ '/cmd/apps/pushed/' ~ app_name }}"
+                            payload: >-
+                              {{ (single_payload if enlarge_apps | bool else layout_payload) | tojson }}
+                  default:
+                    - action: mqtt.publish
+                      data:
+                        qos: 0
+                        retain: false
+                        topic: "{{ repeat.item ~ '/cmd/apps/pushed/' ~ app_name }}"
+                        payload: "{{ layout_payload | tojson }}"
