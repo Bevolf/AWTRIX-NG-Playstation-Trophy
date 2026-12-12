@@ -135,6 +135,12 @@ blueprint:
           selector:
             text:
           default: ''
+        top_icon_right:
+          name: Top Line Icon rechts (Optional)
+          description: Name oder ID eines 8 x 8 Icons, das ganz rechts in der oberen Zeile steht.
+          selector:
+            text:
+          default: ""
         top_font:
           name: Top Line Font
           description: The font of the top line. Every font fits in the 8 pixel high
@@ -669,6 +675,7 @@ variables:
   top_sensor_input: !input top_sensor
   top_text: !input top_text
   top_icon: !input top_icon
+  top_icon_right: !input top_icon_right
   top_font: !input top_font
   top_color: !input top_color
   top_bg_color: !input top_bg_color
@@ -775,7 +782,16 @@ variables:
     >= 10 %} {% if has_top_icon %}\n  {% set ns.regions = ns.regions + [{\n       'id':
     'top_icon',\n       'box': [text_x, 4 if one_line else 0, 8, 8],\n       'icon':
     top_icon | string | trim,\n       'align': 'start',\n       'valign': 'center'\n
-    \    }] %}\n{% endif %} {% set top_shift = 9 if has_top_icon else 0 %} {% set
+    \    }] %}\n{% endif %} {% set top_shift = 9 if has_top_icon else 0 %}
+    {% set has_right = top_icon_right | string | trim not in ['', 'None'] and text_w - top_shift >= 10 %}
+    {% if has_right %}
+      {% set ns.regions = ns.regions + [{
+           'id': 'top_icon_right',
+           'box': [44, 4 if one_line else 0, 8, 8],
+           'icon': top_icon_right | string | trim
+         }] %}
+    {% endif %}
+    {% set top_cut = 9 if has_right else 0 %} {% set
     has_bottom_icon = bottom_icon | string | trim not in ['', 'None'] and text_w >=
     10 and not one_line %} {% if has_bottom_icon %}\n  {% set ns.regions = ns.regions
     + [{\n       'id': 'bottom_icon',\n       'box': [text_x, 8, 8, 8],\n       'icon':
@@ -783,11 +799,11 @@ variables:
     \    }] %}\n{% endif %} {% set bottom_shift = 9 if has_bottom_icon else 0 %} {%
     set bar_h = progress_height | int(1) if progress_value | int(-1) >= 0 else 0 %}
     {% set lines = [\n     {'id': 'top', 'y': 0, 'h': (16 - bar_h) if one_line else
-    8, 'skip': false, 'shift': top_shift, 'source': top_source, 'value': top_value,\n
+    8, 'skip': false, 'shift': top_shift, 'cut': top_cut, 'source': top_source, 'value': top_value,\n
     \     'number': top_number | float(0), 'font': top_font, 'color': top_color,\n
     \     'rainbow': top_rainbow, 'use_threshold': top_use_threshold,\n      'threshold':
     top_threshold_value | float(0),\n      'low': top_low_color, 'high': top_high_color},\n
-    \    {'id': 'bottom', 'y': 8, 'h': 8 - bar_h, 'skip': one_line, 'shift': bottom_shift,
+    \    {'id': 'bottom', 'y': 8, 'h': 8 - bar_h, 'skip': one_line, 'shift': bottom_shift, 'cut': 0,
     'source': bottom_source, 'value': bottom_value,\n      'number': bottom_number
     | float(0), 'font': bottom_font, 'color': bottom_color,\n      'rainbow': bottom_rainbow,
     'use_threshold': bottom_use_threshold,\n      'threshold': bottom_threshold_value
@@ -801,7 +817,7 @@ variables:
     if l.rainbow %}\n      {% set c = 'palette' %}\n    {% elif l.use_threshold %}\n
     \     {% set c = l.low if l.number < l.threshold else l.high %}\n    {% else %}\n
     \     {% set c = l.color %}\n    {% endif %}\n    {% set region = {\n         'id':
-    l.id,\n         'box': [text_x + l.shift, l.y, text_w - l.shift, l.h],\n         'text':
+    l.id,\n         'box': [text_x + l.shift, l.y, text_w - l.shift - l.cut, l.h],\n         'text':
     t,\n         'font': l.font,\n         'color': c,\n         'align': text_align,\n
     \        'valign': 'center',\n         'textCase': text_case,\n         'scroll':
     scroll\n       } %}\n    {% if l.rainbow %}\n      {% set region = dict(region,
